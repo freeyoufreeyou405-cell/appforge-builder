@@ -1,0 +1,84 @@
+name: Build APK
+on:
+  workflow_dispatch:
+    inputs:
+      url: { description: Website URL, required: true }
+      app_name: { description: App name, required: true }
+      request_id: { description: Request id, required: true }
+      icon_url: { description: Logo URL, required: false, default: '' }
+permissions:
+  contents: write
+run-name: build-${{ inputs.request_id }}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.9' }
+      - name: Generate project
+        env:
+          URL: ${{ inputs.url }}
+          NAME: ${{ inputs.app_name }}
+          RID: ${{ inputs.request_id }}
+        run: |
+          PKG="com.appforge.a$(echo "$RID" | tr -cd 'a-zA-Z0-9' | tr 'A-Z' 'a-z')"
+          SAFE_NAME=$(printf '%s' "$NAME" | sed 's/&/\&amp;/g;s/</\&lt;/g;s/>/\&gt;/g;s/"/\\"/g;s/'"'"'/\\'"'"'/g')
+          SAFE_URL=$(printf '%s' "$URL" | sed 's/\\/\\\\/g;s/"/\\"/g')
+          mkdir -p app/src/main/java/app app/src/main/res/values
+          cat > settings.gradle <<G
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          G
+          echo "plugins { id 'com.android.application' version '8.5.2' apply false }" > build.gradle
+          echo "android.useAndroidX=true" > gradle.properties
+          cat > app/build.gradle <<G
+          plugins { id 'com.android.application' }
+          android {
+            namespace '$PKG'
+            compileSdk 34
+            defaultConfig { applicationId '$PKG'; minSdk 24; targetSdk 34; versionCode 1; versionName '1.0' }
+          }
+          G
+          cat > app/src/main/res/values/strings.xml <<G
+          <resources><string name="app_name">$SAFE_NAME</string></resources>
+          G
+          cat > app/src/main/AndroidManifest.xml <<'G'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <application android:label="@string/app_name" android:icon="@android:drawable/sym_def_app_icon" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+              <activity android:name="app.MainActivity" android:exported="true" android:configChanges="orientation|screenSize">
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          G
+          cat > app/src/main/java/app/MainActivity.java <<G
+          package app;
+          import android.app.Activity; import android.os.Bundle; import android.webkit.*;
+          public class MainActivity extends Activity {
+            WebView w;
+            @Override protected void onCreate(Bundle b) {
+              super.onCreate(b); w = new WebView(this);
+              WebSettings s = w.getSettings(); s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true);
+              w.setWebViewClient(new WebViewClient()); w.loadUrl("$SAFE_URL"); setContentView(w);
+            }
+            @Override public void onBackPressed() { if (w.canGoBack()) w.goBack(); else super.onBackPressed(); }
+          }
+          G
+      - name: App icon
+        if: ${{ inputs.icon_url != '' }}
+        env: { ICON: '${{ inputs.icon_url }}' }
+        run: |
+          mkdir -p app/src/main/res/drawable-nodpi
+          curl -fsSL "$ICON" -o raw_icon
+          convert raw_icon -resize 512x512 -background none -gravity center -extent 512x512 app/src/main/res/drawable-nodpi/app_icon.png
+          sed -i 's#@android:drawable/sym_def_app_icon#@drawable/app_icon#' app/src/main/AndroidManifest.xml
+      - run: gradle assembleDebug --no-daemon
+      - name: Release
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk app.apk
+          gh release create "build-${{ inputs.request_id }}" app.apk --repo "${{ github.repository }}" --title "${{ inputs.request_id }}" --notes "Auto build"
