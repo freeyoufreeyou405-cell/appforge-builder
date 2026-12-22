@@ -1,0 +1,180 @@
+name: Build APK
+on:
+  workflow_dispatch:
+    inputs:
+      url: { description: Website URL, required: true }
+      app_name: { description: App name, required: true }
+      request_id: { description: Request id, required: true }
+      icon_url: { description: Logo URL, required: false, default: '' }
+permissions:
+  contents: write
+run-name: build-${{ inputs.request_id }}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.9' }
+      - name: Generate project
+        env:
+          URL: ${{ inputs.url }}
+          NAME: ${{ inputs.app_name }}
+          RID: ${{ inputs.request_id }}
+        run: |
+          PKG="com.appforge.a$(echo "$RID" | tr -cd 'a-zA-Z0-9' | tr 'A-Z' 'a-z')"
+          SAFE_NAME=$(printf '%s' "$NAME" | sed 's/&/\&amp;/g;s/</\&lt;/g;s/>/\&gt;/g;s/"/\\"/g;s/'"'"'/\\'"'"'/g')
+          XML_URL=$(printf '%s' "$URL" | sed 's/&/\&amp;/g;s/</\&lt;/g;s/>/\&gt;/g;s/"/\\"/g;s/'"'"'/\\'"'"'/g')
+          SAFE_URL=$(printf '%s' "$URL" | sed 's/\\/\\\\/g;s/"/\\"/g')
+          mkdir -p app/src/main/java/app app/src/main/res/values
+          cat > settings.gradle <<G
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          G
+          echo "plugins { id 'com.android.application' version '8.5.2' apply false }" > build.gradle
+          echo "android.useAndroidX=true" > gradle.properties
+          cat > app/build.gradle <<G
+          plugins { id 'com.android.application' }
+          android {
+            namespace '$PKG'
+            compileSdk 34
+            defaultConfig { applicationId '$PKG'; minSdk 24; targetSdk 34; versionCode 1; versionName '1.0' }
+          }
+          G
+          cat > app/src/main/res/values/strings.xml <<G
+          <resources><string name="app_name">$SAFE_NAME</string><string name="start_url" translatable="false">$XML_URL</string></resources>
+          G
+          cat > app/src/main/AndroidManifest.xml <<'G'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+            <uses-permission android:name="android.permission.CAMERA"/>
+            <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+            <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
+            <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+            <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+            <application android:label="@string/app_name" android:icon="@android:drawable/sym_def_app_icon" android:usesCleartextTraffic="true" android:hardwareAccelerated="true" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+              <activity android:name="app.MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|keyboardHidden|screenLayout">
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          G
+          cat > app/src/main/java/app/MainActivity.java <<'G'
+          package app;
+          import android.app.Activity; import android.app.AlertDialog; import android.content.Intent; import android.content.pm.PackageManager;
+          import android.net.Uri; import android.os.Bundle; import android.os.Message; import android.webkit.*; import android.widget.EditText;
+          import java.util.ArrayList;
+          public class MainActivity extends Activity {
+            String failedUrl;
+            static final String OFFLINE = "<html><head><meta name=viewport content=\"width=device-width,initial-scale=1\"><style>body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;font-family:sans-serif;background:#f6f7f9;color:#222;text-align:center}h2{margin:12px 0 6px}p{color:#666;margin:0 0 20px}button{background:#111;color:#fff;border:0;border-radius:10px;padding:12px 24px;font-size:16px}</style></head><body><div><div style=\"font-size:48px\">&#128246;</div><h2>Tidak ada koneksi internet</h2><p>Periksa koneksi Anda lalu coba lagi.</p><button onclick=\"AF.retry()\">Coba Lagi</button></div></body></html>";
+            String startUrl() { return getString(getResources().getIdentifier("start_url", "string", getPackageName())); }
+            WebChromeClient chrome; WebView w; ValueCallback<Uri[]> fileCb; PermissionRequest pendingPerm;
+            GeolocationPermissions.Callback geoCb; String geoOrigin;
+            static final int FILE_REQ = 1, PERM_REQ = 2, GEO_REQ = 3;
+            boolean isWeb(Uri u) { String s = u.getScheme(); return "http".equals(s) || "https".equals(s); }
+            void openExternal(Uri u) {
+              try {
+                Intent i = "intent".equals(u.getScheme()) ? Intent.parseUri(u.toString(), Intent.URI_INTENT_SCHEME) : new Intent(Intent.ACTION_VIEW, u);
+                startActivity(i);
+              } catch (Exception e) { }
+            }
+            @Override protected void onCreate(Bundle b) {
+              super.onCreate(b); w = new WebView(this);
+              WebSettings s = w.getSettings();
+              s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setDatabaseEnabled(true);
+              s.setJavaScriptCanOpenWindowsAutomatically(true); s.setSupportMultipleWindows(true);
+              s.setMediaPlaybackRequiresUserGesture(false); s.setAllowFileAccess(true); s.setLoadWithOverviewMode(true); s.setUseWideViewPort(true);
+              s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+              CookieManager.getInstance().setAcceptThirdPartyCookies(w, true);
+              w.setWebViewClient(new WebViewClient() {
+                @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                  Uri u = r.getUrl(); if (isWeb(u)) return false; openExternal(u); return true;
+                }
+                @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
+                  if (r.isForMainFrame()) { failedUrl = r.getUrl().toString(); v.stopLoading(); v.loadDataWithBaseURL(null, OFFLINE, "text/html", "utf-8", null); }
+                }
+              });
+              w.addJavascriptInterface(new Object() { @JavascriptInterface public void retry() { runOnUiThread(() -> { w.loadUrl(failedUrl != null ? failedUrl : startUrl()); }); } }, "AF");
+              w.setDownloadListener((url, ua, cd, mime, len) -> openExternal(Uri.parse(url)));
+              w.setWebChromeClient(chrome = new WebChromeClient() {
+                @Override public boolean onCreateWindow(WebView v, boolean dialog, boolean user, Message msg) {
+                  WebView tmp = new WebView(MainActivity.this);
+                  tmp.setWebViewClient(new WebViewClient() {
+                    @Override public boolean shouldOverrideUrlLoading(WebView t, WebResourceRequest r) {
+                      Uri u = r.getUrl(); if (isWeb(u)) w.loadUrl(u.toString()); else openExternal(u); return true;
+                    }
+                  });
+                  ((WebView.WebViewTransport) msg.obj).setWebView(tmp); msg.sendToTarget(); return true;
+                }
+                android.view.View fsView; WebChromeClient.CustomViewCallback fsCb;
+                @Override public void onShowCustomView(android.view.View view, WebChromeClient.CustomViewCallback cb) {
+                  if (fsView != null) { cb.onCustomViewHidden(); return; }
+                  fsView = view; fsCb = cb; android.widget.FrameLayout root = (android.widget.FrameLayout) getWindow().getDecorView();
+                  root.addView(view, new android.widget.FrameLayout.LayoutParams(-1, -1)); w.setVisibility(android.view.View.GONE);
+                  getWindow().getDecorView().setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_FULLSCREEN | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+                  setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                }
+                @Override public void onHideCustomView() {
+                  if (fsView == null) return; ((android.widget.FrameLayout) getWindow().getDecorView()).removeView(fsView); fsView = null;
+                  w.setVisibility(android.view.View.VISIBLE); getWindow().getDecorView().setSystemUiVisibility(0);
+                  setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED); if (fsCb != null) fsCb.onCustomViewHidden(); fsCb = null;
+                }
+                @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
+                  if (fileCb != null) fileCb.onReceiveValue(null); fileCb = cb;
+                  try { startActivityForResult(p.createIntent(), FILE_REQ); } catch (Exception e) { fileCb = null; return false; }
+                  return true;
+                }
+                @Override public void onPermissionRequest(PermissionRequest r) {
+                  ArrayList<String> need = new ArrayList<>();
+                  for (String res : r.getResources()) {
+                    if (res.equals(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) need.add(android.Manifest.permission.RECORD_AUDIO);
+                    if (res.equals(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) need.add(android.Manifest.permission.CAMERA);
+                  }
+                  pendingPerm = r; requestPermissions(need.toArray(new String[0]), PERM_REQ);
+                }
+                @Override public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback cb) {
+                  geoOrigin = origin; geoCb = cb; requestPermissions(new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION}, GEO_REQ);
+                }
+                @Override public boolean onJsAlert(WebView v, String url, String m, JsResult r) {
+                  new AlertDialog.Builder(MainActivity.this).setMessage(m).setPositiveButton("OK", (d, x) -> r.confirm()).setOnCancelListener(d -> r.cancel()).show(); return true;
+                }
+                @Override public boolean onJsConfirm(WebView v, String url, String m, JsResult r) {
+                  new AlertDialog.Builder(MainActivity.this).setMessage(m).setPositiveButton("OK", (d, x) -> r.confirm()).setNegativeButton("Batal", (d, x) -> r.cancel()).setOnCancelListener(d -> r.cancel()).show(); return true;
+                }
+                @Override public boolean onJsPrompt(WebView v, String url, String m, String def, JsPromptResult r) {
+                  EditText in = new EditText(MainActivity.this); in.setText(def);
+                  new AlertDialog.Builder(MainActivity.this).setMessage(m).setView(in).setPositiveButton("OK", (d, x) -> r.confirm(in.getText().toString())).setNegativeButton("Batal", (d, x) -> r.cancel()).setOnCancelListener(d -> r.cancel()).show(); return true;
+                }
+              });
+              w.loadUrl(getString(getResources().getIdentifier("start_url", "string", getPackageName()))); setContentView(w);
+            }
+            @Override public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+              if (code == PERM_REQ && pendingPerm != null) { pendingPerm.grant(pendingPerm.getResources()); pendingPerm = null; }
+              if (code == GEO_REQ && geoCb != null) { geoCb.invoke(geoOrigin, res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED, false); geoCb = null; }
+            }
+            @Override protected void onActivityResult(int code, int result, Intent data) {
+              if (code == FILE_REQ && fileCb != null) { fileCb.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data)); fileCb = null; }
+              else super.onActivityResult(code, result, data);
+            }
+            @Override public void onBackPressed() { if (w.getVisibility() != android.view.View.VISIBLE) { chrome.onHideCustomView(); return; } if (w.canGoBack()) w.goBack(); else super.onBackPressed(); }
+          }
+          G
+      - name: App icon
+        if: ${{ inputs.icon_url != '' }}
+        env: { ICON: '${{ inputs.icon_url }}' }
+        continue-on-error: true
+        run: |
+          mkdir -p app/src/main/res/drawable-nodpi
+          CT=$(curl -fsSL "$ICON" -o raw_icon -w '%{content_type}')
+          case "$CT" in *png*) EXT=png;; *jpeg*|*jpg*) EXT=jpg;; *webp*) EXT=webp;; *) echo "Unsupported $CT"; exit 1;; esac
+          mv raw_icon app/src/main/res/drawable-nodpi/app_icon.$EXT
+          sed -i 's#@android:drawable/sym_def_app_icon#@drawable/app_icon#' app/src/main/AndroidManifest.xml
+      - run: gradle assembleDebug --no-daemon
+      - name: Release
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk app.apk
+          gh release create "build-${{ inputs.request_id }}" app.apk --repo "${{ github.repository }}" --title "${{ inputs.request_id }}" --notes "Auto build"
