@@ -71,7 +71,7 @@ jobs:
             String failedUrl;
             static final String OFFLINE = "<html><head><meta name=viewport content=\"width=device-width,initial-scale=1\"><style>body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;font-family:sans-serif;background:#f6f7f9;color:#222;text-align:center}h2{margin:12px 0 6px}p{color:#666;margin:0 0 20px}button{background:#111;color:#fff;border:0;border-radius:10px;padding:12px 24px;font-size:16px}</style></head><body><div><div style=\"font-size:48px\">&#128246;</div><h2>Tidak ada koneksi internet</h2><p>Periksa koneksi Anda lalu coba lagi.</p><button onclick=\"AF.retry()\">Coba Lagi</button></div></body></html>";
             String startUrl() { return getString(getResources().getIdentifier("start_url", "string", getPackageName())); }
-            WebView w; ValueCallback<Uri[]> fileCb; PermissionRequest pendingPerm;
+            WebChromeClient chrome; WebView w; ValueCallback<Uri[]> fileCb; PermissionRequest pendingPerm;
             GeolocationPermissions.Callback geoCb; String geoOrigin;
             static final int FILE_REQ = 1, PERM_REQ = 2, GEO_REQ = 3;
             boolean isWeb(Uri u) { String s = u.getScheme(); return "http".equals(s) || "https".equals(s); }
@@ -99,7 +99,7 @@ jobs:
               });
               w.addJavascriptInterface(new Object() { @JavascriptInterface public void retry() { runOnUiThread(() -> { w.loadUrl(failedUrl != null ? failedUrl : startUrl()); }); } }, "AF");
               w.setDownloadListener((url, ua, cd, mime, len) -> openExternal(Uri.parse(url)));
-              w.setWebChromeClient(new WebChromeClient() {
+              w.setWebChromeClient(chrome = new WebChromeClient() {
                 @Override public boolean onCreateWindow(WebView v, boolean dialog, boolean user, Message msg) {
                   WebView tmp = new WebView(MainActivity.this);
                   tmp.setWebViewClient(new WebViewClient() {
@@ -108,6 +108,19 @@ jobs:
                     }
                   });
                   ((WebView.WebViewTransport) msg.obj).setWebView(tmp); msg.sendToTarget(); return true;
+                }
+                android.view.View fsView; WebChromeClient.CustomViewCallback fsCb;
+                @Override public void onShowCustomView(android.view.View view, WebChromeClient.CustomViewCallback cb) {
+                  if (fsView != null) { cb.onCustomViewHidden(); return; }
+                  fsView = view; fsCb = cb; android.widget.FrameLayout root = (android.widget.FrameLayout) getWindow().getDecorView();
+                  root.addView(view, new android.widget.FrameLayout.LayoutParams(-1, -1)); w.setVisibility(android.view.View.GONE);
+                  getWindow().getDecorView().setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_FULLSCREEN | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+                  setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                }
+                @Override public void onHideCustomView() {
+                  if (fsView == null) return; ((android.widget.FrameLayout) getWindow().getDecorView()).removeView(fsView); fsView = null;
+                  w.setVisibility(android.view.View.VISIBLE); getWindow().getDecorView().setSystemUiVisibility(0);
+                  setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED); if (fsCb != null) fsCb.onCustomViewHidden(); fsCb = null;
                 }
                 @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
                   if (fileCb != null) fileCb.onReceiveValue(null); fileCb = cb;
@@ -146,7 +159,7 @@ jobs:
               if (code == FILE_REQ && fileCb != null) { fileCb.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data)); fileCb = null; }
               else super.onActivityResult(code, result, data);
             }
-            @Override public void onBackPressed() { if (w.canGoBack()) w.goBack(); else super.onBackPressed(); }
+            @Override public void onBackPressed() { if (w.getVisibility() != android.view.View.VISIBLE) { chrome.onHideCustomView(); return; } if (w.canGoBack()) w.goBack(); else super.onBackPressed(); }
           }
           G
       - name: App icon
