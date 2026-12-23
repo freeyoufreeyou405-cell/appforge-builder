@@ -49,6 +49,7 @@ jobs:
           cat > app/src/main/AndroidManifest.xml <<'G'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>
             <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
             <uses-permission android:name="android.permission.CAMERA"/>
             <uses-permission android:name="android.permission.RECORD_AUDIO"/>
@@ -70,6 +71,7 @@ jobs:
           public class MainActivity extends Activity {
             String failedUrl;
             static final String OFFLINE = "<html><head><meta name=viewport content=\"width=device-width,initial-scale=1\"><style>body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;font-family:sans-serif;background:#f6f7f9;color:#222;text-align:center}h2{margin:12px 0 6px}p{color:#666;margin:0 0 20px}button{background:#111;color:#fff;border:0;border-radius:10px;padding:12px 24px;font-size:16px}</style></head><body><div><div style=\"font-size:48px\">&#128246;</div><h2>Tidak ada koneksi internet</h2><p>Periksa koneksi Anda lalu coba lagi.</p><button onclick=\"AF.retry()\">Coba Lagi</button></div></body></html>";
+            void toast(String t) { android.widget.Toast.makeText(this, t, android.widget.Toast.LENGTH_SHORT).show(); }
             String startUrl() { return getString(getResources().getIdentifier("start_url", "string", getPackageName())); }
             WebChromeClient chrome; WebView w; ValueCallback<Uri[]> fileCb; PermissionRequest pendingPerm;
             GeolocationPermissions.Callback geoCb; String geoOrigin;
@@ -97,8 +99,40 @@ jobs:
                   if (r.isForMainFrame()) { failedUrl = r.getUrl().toString(); v.stopLoading(); v.loadDataWithBaseURL(null, OFFLINE, "text/html", "utf-8", null); }
                 }
               });
-              w.addJavascriptInterface(new Object() { @JavascriptInterface public void retry() { runOnUiThread(() -> { w.loadUrl(failedUrl != null ? failedUrl : startUrl()); }); } }, "AF");
-              w.setDownloadListener((url, ua, cd, mime, len) -> openExternal(Uri.parse(url)));
+              w.addJavascriptInterface(new Object() {
+                @JavascriptInterface public void retry() { runOnUiThread(() -> { w.loadUrl(failedUrl != null ? failedUrl : startUrl()); }); }
+                @JavascriptInterface public void fail() { runOnUiThread(() -> toast("Gagal mengunduh file")); }
+                @JavascriptInterface public void saveBase64(String data, String mime, String name) {
+                  try {
+                    byte[] bytes = android.util.Base64.decode(data.substring(data.indexOf(',') + 1), android.util.Base64.DEFAULT);
+                    java.io.OutputStream out;
+                    if (android.os.Build.VERSION.SDK_INT >= 29) {
+                      android.content.ContentValues cv = new android.content.ContentValues(); cv.put("_display_name", name); cv.put("mime_type", mime);
+                      cv.put("relative_path", android.os.Environment.DIRECTORY_DOWNLOADS);
+                      out = getContentResolver().openOutputStream(getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv));
+                    } else {
+                      out = new java.io.FileOutputStream(new java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), name));
+                    }
+                    out.write(bytes); out.close(); runOnUiThread(() -> toast("Tersimpan di Download: " + name));
+                  } catch (Exception e) { fail(); }
+                }
+              }, "AF");
+              w.setDownloadListener((url, ua, cd, mime, len) -> {
+                String name = URLUtil.guessFileName(url, cd, mime);
+                if (url.startsWith("blob:") || url.startsWith("data:")) {
+                  w.evaluateJavascript("(async()=>{try{const b=await (await fetch('" + url.replace("'", "\\'") + "')).blob();const f=new FileReader();f.onload=()=>AF.saveBase64(f.result,b.type||'" + mime + "','" + name.replace("'", "") + "');f.readAsDataURL(b);}catch(e){AF.fail();}})()", null); return;
+                }
+                if (android.os.Build.VERSION.SDK_INT < 29 && checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                  requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, 4); toast("Izinkan penyimpanan, lalu tekan download lagi"); return;
+                }
+                try {
+                  android.app.DownloadManager.Request q = new android.app.DownloadManager.Request(Uri.parse(url));
+                  q.setMimeType(mime); q.addRequestHeader("Cookie", CookieManager.getInstance().getCookie(url)); q.addRequestHeader("User-Agent", ua);
+                  q.setTitle(name); q.setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                  q.setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, name);
+                  ((android.app.DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(q); toast("Mengunduh " + name);
+                } catch (Exception e) { openExternal(Uri.parse(url)); }
+              });
               w.setWebChromeClient(chrome = new WebChromeClient() {
                 @Override public boolean onCreateWindow(WebView v, boolean dialog, boolean user, Message msg) {
                   WebView tmp = new WebView(MainActivity.this);
