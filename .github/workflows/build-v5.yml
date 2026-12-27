@@ -90,7 +90,7 @@ jobs:
               s.setJavaScriptCanOpenWindowsAutomatically(true); s.setSupportMultipleWindows(true);
               s.setMediaPlaybackRequiresUserGesture(false); s.setAllowFileAccess(true); s.setLoadWithOverviewMode(true); s.setUseWideViewPort(true);
               s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
-              CookieManager.getInstance().setAcceptThirdPartyCookies(w, true);
+              CookieManager.getInstance().setAcceptCookie(true); CookieManager.getInstance().setAcceptThirdPartyCookies(w, true); s.setUserAgentString(s.getUserAgentString().replace("; wv", "").replace("Version/4.0 ", ""));
               w.setWebViewClient(new WebViewClient() {
                 @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                   Uri u = r.getUrl(); if (isWeb(u)) return false; openExternal(u); return true;
@@ -193,6 +193,7 @@ jobs:
               if (code == FILE_REQ && fileCb != null) { fileCb.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data)); fileCb = null; }
               else super.onActivityResult(code, result, data);
             }
+            @Override protected void onPause() { super.onPause(); CookieManager.getInstance().flush(); }
             @Override public void onBackPressed() { if (w.getVisibility() != android.view.View.VISIBLE) { chrome.onHideCustomView(); return; } if (w.canGoBack()) w.goBack(); else super.onBackPressed(); }
           }
           G
