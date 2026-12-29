@@ -96,7 +96,8 @@ jobs:
                 @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                   Uri u = r.getUrl(); if (isWeb(u)) return false; openExternal(u); return true;
                 }
-                @Override public void onPageFinished(WebView v, String url) { if (swipe != null) swipe.setRefreshing(false); }
+                @Override public void onPageFinished(WebView v, String url) { if (swipe != null) swipe.setRefreshing(false); v.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT); v.invalidate(); }
+                @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) { recreate(); return true; }
                 @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
                   if (r.isForMainFrame()) { failedUrl = r.getUrl().toString(); v.stopLoading(); v.loadDataWithBaseURL(null, OFFLINE, "text/html", "utf-8", null); }
                 }
@@ -185,7 +186,7 @@ jobs:
                   new AlertDialog.Builder(MainActivity.this).setMessage(m).setView(in).setPositiveButton("OK", (d, x) -> r.confirm(in.getText().toString())).setNegativeButton("Batal", (d, x) -> r.cancel()).setOnCancelListener(d -> r.cancel()).show(); return true;
                 }
               });
-              w.loadUrl(getString(getResources().getIdentifier("start_url", "string", getPackageName()))); androidx.swiperefreshlayout.widget.SwipeRefreshLayout sr = new androidx.swiperefreshlayout.widget.SwipeRefreshLayout(this); swipe = sr; sr.addView(w); sr.setOnChildScrollUpCallback((p, c) -> w.getScrollY() > 0); sr.setOnRefreshListener(() -> { String u = w.getUrl(); if (u == null || u.startsWith("data:") || u.startsWith("about:")) w.loadUrl(failedUrl != null ? failedUrl : startUrl()); else w.reload(); }); setContentView(sr);
+              w.loadUrl(getString(getResources().getIdentifier("start_url", "string", getPackageName()))); androidx.swiperefreshlayout.widget.SwipeRefreshLayout sr = new androidx.swiperefreshlayout.widget.SwipeRefreshLayout(this); swipe = sr; w.setBackgroundColor(android.graphics.Color.WHITE); sr.addView(w, new android.view.ViewGroup.LayoutParams(-1, -1)); sr.setOnChildScrollUpCallback((p, c) -> w.getScrollY() > 0 || w.canScrollVertically(-1)); sr.setOnRefreshListener(() -> { String u = w.getUrl(); String target = (u == null || u.startsWith("data:") || u.startsWith("about:")) ? (failedUrl != null ? failedUrl : startUrl()) : u; w.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE); w.stopLoading(); w.loadUrl(target); w.postDelayed(() -> { sr.setRefreshing(false); w.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT); if (w.getProgress() < 100) { w.stopLoading(); w.loadUrl(target); } }, 15000); }); setContentView(sr);
             }
             @Override public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
               if (code == PERM_REQ && pendingPerm != null) { pendingPerm.grant(pendingPerm.getResources()); pendingPerm = null; }
