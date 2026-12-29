@@ -42,6 +42,7 @@ jobs:
             compileSdk 34
             defaultConfig { applicationId '$PKG'; minSdk 24; targetSdk 34; versionCode 1; versionName '1.0' }
           }
+          dependencies { implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0' }
           G
           cat > app/src/main/res/values/strings.xml <<G
           <resources><string name="app_name">$SAFE_NAME</string><string name="start_url" translatable="false">$XML_URL</string></resources>
@@ -73,7 +74,7 @@ jobs:
             static final String OFFLINE = "<html><head><meta name=viewport content=\"width=device-width,initial-scale=1\"><style>body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;font-family:sans-serif;background:#f6f7f9;color:#222;text-align:center}h2{margin:12px 0 6px}p{color:#666;margin:0 0 20px}button{background:#111;color:#fff;border:0;border-radius:10px;padding:12px 24px;font-size:16px}</style></head><body><div><div style=\"font-size:48px\">&#128246;</div><h2>Tidak ada koneksi internet</h2><p>Periksa koneksi Anda lalu coba lagi.</p><button onclick=\"AF.retry()\">Coba Lagi</button></div></body></html>";
             void toast(String t) { android.widget.Toast.makeText(this, t, android.widget.Toast.LENGTH_SHORT).show(); }
             String startUrl() { return getString(getResources().getIdentifier("start_url", "string", getPackageName())); }
-            WebChromeClient chrome; WebView w; ValueCallback<Uri[]> fileCb; PermissionRequest pendingPerm;
+            androidx.swiperefreshlayout.widget.SwipeRefreshLayout swipe; WebChromeClient chrome; WebView w; ValueCallback<Uri[]> fileCb; PermissionRequest pendingPerm;
             GeolocationPermissions.Callback geoCb; String geoOrigin;
             static final int FILE_REQ = 1, PERM_REQ = 2, GEO_REQ = 3;
             boolean isWeb(Uri u) { String s = u.getScheme(); return "http".equals(s) || "https".equals(s); }
@@ -95,6 +96,7 @@ jobs:
                 @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                   Uri u = r.getUrl(); if (isWeb(u)) return false; openExternal(u); return true;
                 }
+                @Override public void onPageFinished(WebView v, String url) { if (swipe != null) swipe.setRefreshing(false); }
                 @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
                   if (r.isForMainFrame()) { failedUrl = r.getUrl().toString(); v.stopLoading(); v.loadDataWithBaseURL(null, OFFLINE, "text/html", "utf-8", null); }
                 }
@@ -183,7 +185,7 @@ jobs:
                   new AlertDialog.Builder(MainActivity.this).setMessage(m).setView(in).setPositiveButton("OK", (d, x) -> r.confirm(in.getText().toString())).setNegativeButton("Batal", (d, x) -> r.cancel()).setOnCancelListener(d -> r.cancel()).show(); return true;
                 }
               });
-              w.loadUrl(getString(getResources().getIdentifier("start_url", "string", getPackageName()))); setContentView(w);
+              w.loadUrl(getString(getResources().getIdentifier("start_url", "string", getPackageName()))); androidx.swiperefreshlayout.widget.SwipeRefreshLayout sr = new androidx.swiperefreshlayout.widget.SwipeRefreshLayout(this); swipe = sr; sr.addView(w); sr.setOnChildScrollUpCallback((p, c) -> w.getScrollY() > 0); sr.setOnRefreshListener(() -> { String u = w.getUrl(); if (u == null || u.startsWith("data:") || u.startsWith("about:")) w.loadUrl(failedUrl != null ? failedUrl : startUrl()); else w.reload(); }); setContentView(sr);
             }
             @Override public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
               if (code == PERM_REQ && pendingPerm != null) { pendingPerm.grant(pendingPerm.getResources()); pendingPerm = null; }
