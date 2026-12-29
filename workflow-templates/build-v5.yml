@@ -23,7 +23,7 @@ jobs:
           NAME: ${{ inputs.app_name }}
           RID: ${{ inputs.request_id }}
         run: |
-          PKG="com.appforge.a$(echo "$RID" | tr -cd 'a-zA-Z0-9' | tr 'A-Z' 'a-z')"
+          HOST=$(printf '%s' "$URL" | sed -E 's#^[a-zA-Z]+://##; s#[/:?#].*##' | tr 'A-Z' 'a-z'); PKG="app.$(printf '%s' "$HOST" | tr '.' '\n' | tac | sed -E 's/[^a-z0-9]//g; /^$/d; s/^([0-9])/a\1/' | paste -sd.)"
           SAFE_NAME=$(printf '%s' "$NAME" | sed 's/&/\&amp;/g;s/</\&lt;/g;s/>/\&gt;/g;s/"/\\"/g;s/'"'"'/\\'"'"'/g')
           XML_URL=$(printf '%s' "$URL" | sed 's/&/\&amp;/g;s/</\&lt;/g;s/>/\&gt;/g;s/"/\\"/g;s/'"'"'/\\'"'"'/g')
           SAFE_URL=$(printf '%s' "$URL" | sed 's/\\/\\\\/g;s/"/\\"/g')
@@ -40,7 +40,7 @@ jobs:
           android {
             namespace '$PKG'
             compileSdk 34
-            defaultConfig { applicationId '$PKG'; minSdk 24; targetSdk 34; versionCode 1; versionName '1.0' }
+            defaultConfig { applicationId '$PKG'; minSdk 24; targetSdk 34; versionCode ${{ github.run_number }}; versionName '1.0' }
           }
           dependencies { implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0' }
           G
@@ -219,7 +219,11 @@ jobs:
           sed -i 's#@android:drawable/sym_def_app_icon#@drawable/app_icon#' app/src/main/AndroidManifest.xml
       - run: gradle assembleDebug --no-daemon
       - name: Release
-        env: { GH_TOKEN: '${{ github.token }}' }
+        env: { GH_TOKEN: '${{ github.token }}', KS_B64: '${{ secrets.AF_KEYSTORE_B64 }}', KS_PASS: '${{ secrets.AF_KEYSTORE_PASS }}' }
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk app.apk
+          echo "$KS_B64" | base64 -d > ks.p12
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" sign --ks ks.p12 --ks-type PKCS12 --ks-pass env:KS_PASS --key-pass env:KS_PASS app.apk
+          rm -f ks.p12
           gh release create "build-${{ inputs.request_id }}" app.apk --repo "${{ github.repository }}" --title "${{ inputs.request_id }}" --notes "Auto build"
