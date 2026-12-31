@@ -128,7 +128,7 @@ jobs:
                     } else {
                       out = new java.io.FileOutputStream(new java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), name));
                     }
-                    out.write(bytes); out.close(); runOnUiThread(() -> toast("Tersimpan di Download: " + name));
+                    out.write(bytes); out.close(); final String saved = name; runOnUiThread(() -> toast("Tersimpan di Download: " + saved));
                   } catch (Exception e) { fail(); }
                 }
               }, "AF");
