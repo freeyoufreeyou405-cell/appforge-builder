@@ -79,8 +79,11 @@ jobs:
               w.getSettings().setUserAgentString(desktop ? DESKTOP_UA : mobileUa); modeBtn.setText(desktop ? "\uD83D\uDCF1" : "\uD83D\uDDA5");
               toast(desktop ? "Mode desktop" : "Mode mobile"); String u = w.getUrl(); if (u != null && u.startsWith("http")) w.loadUrl(u); else w.reload();
             }
+            volatile String curUrl;
+            boolean trusted() { String c = curUrl; if (c == null || c.startsWith("about:") || c.startsWith("data:")) return true; String h = Uri.parse(c).getHost(), s = Uri.parse(startUrl()).getHost(); return h != null && s != null && (h.equals(s) || h.endsWith("." + s)); }
+            static String cleanName(String n) { n = n == null ? "" : n.replaceAll("[^A-Za-z0-9._ -]", "_").replaceAll("^[. ]+", ""); if (n.length() > 100) n = n.substring(n.length() - 100); return n.isEmpty() ? "download.bin" : n; }
             void toast(String t) { android.widget.Toast.makeText(this, t, android.widget.Toast.LENGTH_SHORT).show(); }
-            void rememberHost(String u) { try { String h = Uri.parse(u).getHost(); if (h == null || !u.startsWith("http")) return; android.content.SharedPreferences p = getSharedPreferences("af", 0); java.util.Set<String> hs = new java.util.HashSet<>(p.getStringSet("hosts", new java.util.HashSet<>())); if (hs.add(h)) p.edit().putStringSet("hosts", hs).apply(); } catch (Exception e) { } } void saveCookies() { rememberHost(startUrl()); android.content.SharedPreferences p = getSharedPreferences("af", 0); android.content.SharedPreferences.Editor ed = p.edit(); for (String h : p.getStringSet("hosts", new java.util.HashSet<>())) { String c = CookieManager.getInstance().getCookie("https://" + h + "/"); if (c != null && !c.isEmpty()) ed.putString("ck_" + h, c); } ed.apply(); CookieManager.getInstance().flush(); } void restoreCookies() { CookieManager cm = CookieManager.getInstance(); android.content.SharedPreferences p = getSharedPreferences("af", 0); for (String h : p.getStringSet("hosts", new java.util.HashSet<>())) { String saved = p.getString("ck_" + h, null); if (saved == null) continue; String now = cm.getCookie("https://" + h + "/"); java.util.Set<String> have = new java.util.HashSet<>(); if (now != null) for (String kv : now.split(";\\s*")) have.add(kv.split("=", 2)[0].trim()); for (String kv : saved.split(";\\s*")) { String k = kv.split("=", 2)[0].trim(); if (k.isEmpty() || have.contains(k)) continue; cm.setCookie("https://" + h + "/", kv.trim() + "; Path=/; Max-Age=2592000; Secure; SameSite=Lax"); } } cm.flush(); } String startUrl() { return getString(getResources().getIdentifier("start_url", "string", getPackageName())); }
+            String startUrl() { return getString(getResources().getIdentifier("start_url", "string", getPackageName())); }
             androidx.swiperefreshlayout.widget.SwipeRefreshLayout swipe; WebChromeClient chrome; WebView w; ValueCallback<Uri[]> fileCb; PermissionRequest pendingPerm;
             GeolocationPermissions.Callback geoCb; String geoOrigin;
             static final int FILE_REQ = 1, PERM_REQ = 2, GEO_REQ = 3;
@@ -96,14 +99,15 @@ jobs:
               WebSettings s = w.getSettings();
               s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setDatabaseEnabled(true);
               s.setJavaScriptCanOpenWindowsAutomatically(true); s.setSupportMultipleWindows(true);
-              s.setMediaPlaybackRequiresUserGesture(false); s.setAllowFileAccess(true); s.setLoadWithOverviewMode(true); s.setUseWideViewPort(true);
+              s.setMediaPlaybackRequiresUserGesture(false); s.setAllowFileAccess(false); s.setAllowContentAccess(false); s.setAllowFileAccessFromFileURLs(false); s.setAllowUniversalAccessFromFileURLs(false); s.setLoadWithOverviewMode(true); s.setUseWideViewPort(true);
               s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
               CookieManager.getInstance().setAcceptCookie(true); CookieManager.getInstance().setAcceptThirdPartyCookies(w, true); s.setUserAgentString(s.getUserAgentString().replace("; wv", "").replace("Version/4.0 ", "")); mobileUa = s.getUserAgentString(); s.setSupportZoom(true); s.setBuiltInZoomControls(true); s.setDisplayZoomControls(false); w.setHorizontalScrollBarEnabled(true); w.setVerticalScrollBarEnabled(true); desktop = getSharedPreferences("af", 0).getBoolean("desktop", false); if (desktop) s.setUserAgentString(DESKTOP_UA);
               w.setWebViewClient(new WebViewClient() {
                 @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                   Uri u = r.getUrl(); if (isWeb(u)) return false; openExternal(u); return true;
                 }
-                @Override public void onPageFinished(WebView v, String url) { rememberHost(url); CookieManager.getInstance().flush(); if (swipe != null) swipe.setRefreshing(false); v.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT); v.invalidate(); if (desktop) v.evaluateJavascript("(function(){var m=document.querySelector('meta[name=viewport]');if(!m){m=document.createElement('meta');m.name='viewport';document.head.appendChild(m);}m.content='width=1280';})()", null); }
+                @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap f) { curUrl = url; }
+                @Override public void onPageFinished(WebView v, String url) { if (swipe != null) swipe.setRefreshing(false); v.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT); v.invalidate(); if (desktop) v.evaluateJavascript("(function(){var m=document.querySelector('meta[name=viewport]');if(!m){m=document.createElement('meta');m.name='viewport';document.head.appendChild(m);}m.content='width=1280';})()", null); }
                 @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) { recreate(); return true; }
                 @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
                   if (r.isForMainFrame()) { failedUrl = r.getUrl().toString(); v.stopLoading(); v.loadDataWithBaseURL(null, OFFLINE, "text/html", "utf-8", null); }
@@ -113,6 +117,7 @@ jobs:
                 @JavascriptInterface public void retry() { runOnUiThread(() -> { w.loadUrl(failedUrl != null ? failedUrl : startUrl()); }); }
                 @JavascriptInterface public void fail() { runOnUiThread(() -> toast("Gagal mengunduh file")); }
                 @JavascriptInterface public void saveBase64(String data, String mime, String name) {
+                  if (!trusted()) return; name = cleanName(name);
                   try {
                     byte[] bytes = android.util.Base64.decode(data.substring(data.indexOf(',') + 1), android.util.Base64.DEFAULT);
                     java.io.OutputStream out;
@@ -128,7 +133,7 @@ jobs:
                 }
               }, "AF");
               w.setDownloadListener((url, ua, cd, mime, len) -> {
-                String name = URLUtil.guessFileName(url, cd, mime);
+                String name = cleanName(URLUtil.guessFileName(url, cd, mime));
                 if (url.startsWith("blob:") || url.startsWith("data:")) {
                   w.evaluateJavascript("(async()=>{try{const b=await (await fetch('" + url.replace("'", "\\'") + "')).blob();const f=new FileReader();f.onload=()=>AF.saveBase64(f.result,b.type||'" + mime + "','" + name.replace("'", "") + "');f.readAsDataURL(b);}catch(e){AF.fail();}})()", null); return;
                 }
@@ -193,7 +198,7 @@ jobs:
                   new AlertDialog.Builder(MainActivity.this).setMessage(m).setView(in).setPositiveButton("OK", (d, x) -> r.confirm(in.getText().toString())).setNegativeButton("Batal", (d, x) -> r.cancel()).setOnCancelListener(d -> r.cancel()).show(); return true;
                 }
               });
-              restoreCookies(); w.loadUrl(getString(getResources().getIdentifier("start_url", "string", getPackageName()))); androidx.swiperefreshlayout.widget.SwipeRefreshLayout sr = new androidx.swiperefreshlayout.widget.SwipeRefreshLayout(this); swipe = sr; w.setBackgroundColor(android.graphics.Color.WHITE); sr.addView(w, new android.view.ViewGroup.LayoutParams(-1, -1)); sr.setOnChildScrollUpCallback((p, c) -> w.getScrollY() > 0 || w.canScrollVertically(-1)); sr.setOnRefreshListener(() -> { String u = w.getUrl(); String target = (u == null || u.startsWith("data:") || u.startsWith("about:")) ? (failedUrl != null ? failedUrl : startUrl()) : u; w.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE); w.stopLoading(); w.loadUrl(target); w.postDelayed(() -> { sr.setRefreshing(false); w.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT); if (w.getProgress() < 100) { w.stopLoading(); w.loadUrl(target); } }, 15000); }); android.widget.FrameLayout root = new android.widget.FrameLayout(this); root.addView(sr, new android.widget.FrameLayout.LayoutParams(-1, -1)); android.widget.TextView btn = new android.widget.TextView(this); modeBtn = btn; btn.setText(desktop ? "\uD83D\uDCF1" : "\uD83D\uDDA5"); btn.setTextSize(20); btn.setGravity(android.view.Gravity.CENTER); btn.setAlpha(0.75f); android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable(); bg.setShape(android.graphics.drawable.GradientDrawable.OVAL); bg.setColor(0xDD222222); btn.setBackground(bg); btn.setElevation(8); int sz = (int) (44 * getResources().getDisplayMetrics().density); android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(sz, sz, android.view.Gravity.BOTTOM | android.view.Gravity.START); lp.setMargins(sz / 3, 0, 0, sz / 2); btn.setOnClickListener(x -> toggleMode()); root.addView(btn, lp); setContentView(root);
+              w.loadUrl(getString(getResources().getIdentifier("start_url", "string", getPackageName()))); androidx.swiperefreshlayout.widget.SwipeRefreshLayout sr = new androidx.swiperefreshlayout.widget.SwipeRefreshLayout(this); swipe = sr; w.setBackgroundColor(android.graphics.Color.WHITE); sr.addView(w, new android.view.ViewGroup.LayoutParams(-1, -1)); sr.setOnChildScrollUpCallback((p, c) -> w.getScrollY() > 0 || w.canScrollVertically(-1)); sr.setOnRefreshListener(() -> { String u = w.getUrl(); String target = (u == null || u.startsWith("data:") || u.startsWith("about:")) ? (failedUrl != null ? failedUrl : startUrl()) : u; w.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE); w.stopLoading(); w.loadUrl(target); w.postDelayed(() -> { sr.setRefreshing(false); w.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT); if (w.getProgress() < 100) { w.stopLoading(); w.loadUrl(target); } }, 15000); }); android.widget.FrameLayout root = new android.widget.FrameLayout(this); root.addView(sr, new android.widget.FrameLayout.LayoutParams(-1, -1)); android.widget.TextView btn = new android.widget.TextView(this); modeBtn = btn; btn.setText(desktop ? "\uD83D\uDCF1" : "\uD83D\uDDA5"); btn.setTextSize(20); btn.setGravity(android.view.Gravity.CENTER); btn.setAlpha(0.75f); android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable(); bg.setShape(android.graphics.drawable.GradientDrawable.OVAL); bg.setColor(0xDD222222); btn.setBackground(bg); btn.setElevation(8); int sz = (int) (44 * getResources().getDisplayMetrics().density); android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(sz, sz, android.view.Gravity.BOTTOM | android.view.Gravity.START); lp.setMargins(sz / 3, 0, 0, sz / 2); btn.setOnClickListener(x -> toggleMode()); root.addView(btn, lp); setContentView(root);
             }
             @Override public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
               if (code == PERM_REQ && pendingPerm != null) { pendingPerm.grant(pendingPerm.getResources()); pendingPerm = null; }
@@ -203,7 +208,7 @@ jobs:
               if (code == FILE_REQ && fileCb != null) { fileCb.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data)); fileCb = null; }
               else super.onActivityResult(code, result, data);
             }
-            @Override protected void onPause() { super.onPause(); saveCookies(); } @Override protected void onStop() { super.onStop(); saveCookies(); }
+            @Override protected void onPause() { super.onPause(); CookieManager.getInstance().flush(); }
             @Override public void onBackPressed() { if (w.getVisibility() != android.view.View.VISIBLE) { chrome.onHideCustomView(); return; } if (w.canGoBack()) w.goBack(); else super.onBackPressed(); }
           }
           G
